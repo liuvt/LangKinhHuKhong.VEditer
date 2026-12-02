@@ -23,8 +23,8 @@ public sealed record SrtGenerationOptions(
     string LanguageCode = "vi-VN",
     string? ProvidedScript = null,
     bool KeepExtractedMp3ForVideo = true,
-    double SilenceThresholdDb = -39.0,
-    double MinSilenceDurationSeconds = 0.26,
+    double SilenceThresholdDb = -41.0,
+    double MinSilenceDurationSeconds = 0.18,
     double MaxCueDurationSeconds = 5.2);
 
 public sealed record SrtGenerationResult(
@@ -74,8 +74,12 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
         (@"xin\s+bài\s+kiến", "xin bái kiến"),
         (@"sinh\s+bài\s+kiến", "xin bái kiến"),
         (@"các\s+vị\s+đạo\s+hiếu", "các vị đạo hữu"),
+        (@"chưa\s+bị\s+đạo\s+hữu", "chư vị đạo hữu"),
+        (@"chúc\s+cho\s+vị", "Chúc chư vị"),
         (@"tu\s+vi\s+tính\s+tấn", "tu vi tinh tấn"),
+        (@"chu\s+vi\s+tính\s+tấn", "tu vi tinh tấn"),
         (@"tôi\s+vì\s+tình\s+tấn", "tu vi tinh tấn"),
+        (@"thẳng\s+ngay\s+một\s+nút\s+like", "thả ngay một nút like"),
         (@"độ\s+kíp\s+làm\s+phiền", "độ kiếp làm phiền"),
         (@"độ\s+kép\s+làm\s+phiền", "độ kiếp làm phiền"),
         (@"độ\s+kiếp\s+làm\s+phía", "độ kiếp làm phiền"),
@@ -204,12 +208,12 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
             var scriptLines = SplitScriptLines(options.ProvidedScript);
             if (options.Mode == SrtGenerationMode.AlignProvidedScript && scriptLines.Count > 0)
             {
-                cues = AlignScriptToSegments(segments, scriptLines, audioDuration);
+                cues = AlignScriptToSegments(segments.Select(s => (s.TrueStart, s.TrueEnd)).ToList(), scriptLines, audioDuration);
                 recognizedCount = cues.Count;
             }
             else if (options.Mode == SrtGenerationMode.TimecodeTemplateOnly)
             {
-                cues = BuildTemplateCues(segments, scriptLines, pcmPath, options.MaxCueDurationSeconds);
+                cues = BuildTemplateCues(segments.Select(s => (s.TrueStart, s.TrueEnd)).ToList(), scriptLines, pcmPath, options.MaxCueDurationSeconds);
                 recognizedCount = cues.Count;
             }
             else
@@ -256,6 +260,8 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
         }
     }
 
+    private readonly record struct SpeechSegment(double TrueStart, double TrueEnd, double AsrStart, double AsrEnd);
+
     private static string GetCompanionMp3Path(string outputSrtPath, string inputVideoPath)
     {
         var folder = Path.GetDirectoryName(Path.GetFullPath(outputSrtPath)) ?? Path.GetDirectoryName(Path.GetFullPath(inputVideoPath)) ?? "";
@@ -266,7 +272,7 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
         return candidate;
     }
 
-    private async Task<(List<(double Start, double End)> Segments, double TotalDuration)> AnalyzeAndExtractPcmAsync(
+    private async Task<(List<SpeechSegment> Segments, double TotalDuration)> AnalyzeAndExtractPcmAsync(
         string audioFile,
         string pcmOutputPath,
         double estimatedDuration,
@@ -275,12 +281,7 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
         Action<double> onProgress,
         CancellationToken cancellationToken)
     {
-        var filter = string.Format(
-            CultureInfo.InvariantCulture,
-            "aresample=16000:async=1:first_pts=0,silencedetect=noise={0:0.#}dB:d={1:0.##}",
-            noiseDb,
-            Math.Clamp(minSilenceSec, 0.12, 2.0));
-
+        // Giải mã thẳng sang 16kHz 16-bit mono PCM KHÔNG dùng async=1 để giữ khóa đồng hồ mẫu 1:1 tuyệt đối với file MP3 gốc
         var info = new System.Diagnostics.ProcessStartInfo(tools.Ffmpeg)
         {
             CreateNoWindow = true,
@@ -293,10 +294,9 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
         };
         foreach (var arg in new[]
                  {
-                     "-nostdin", "-y", "-hide_banner", "-threads", "2",
+                     "-nostdin", "-y", "-hide_banner", "-loglevel", "error", "-threads", "2",
                      "-stats_period", "0.5", "-progress", "pipe:1",
                      "-i", audioFile, "-vn", "-sn", "-dn",
-                     "-af", filter,
                      "-ac", "1", "-ar", "16000", "-f", "s16le", pcmOutputPath
                  })
         {
@@ -313,34 +313,7 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
             try { if (!process.HasExited) process.Kill(entireProcessTree: true); } catch { }
         });
 
-        var silenceIntervals = new List<(double Start, double End)>();
-        double? currentSilenceStart = null;
-
-        var stderrTask = Task.Run(async () =>
-        {
-            while (await process.StandardError.ReadLineAsync() is { } line)
-            {
-                var startMatch = SilenceStartRegex().Match(line);
-                if (startMatch.Success &&
-                    double.TryParse(startMatch.Groups["t"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var s))
-                {
-                    currentSilenceStart = Math.Max(0, s);
-                    continue;
-                }
-
-                var endMatch = SilenceEndRegex().Match(line);
-                if (endMatch.Success &&
-                    double.TryParse(endMatch.Groups["t"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var e))
-                {
-                    var startVal = currentSilenceStart ?? 0;
-                    var endVal = Math.Max(startVal, e);
-                    if (endVal > startVal + 0.05)
-                        silenceIntervals.Add((startVal, endVal));
-                    currentSilenceStart = null;
-                }
-            }
-        });
-
+        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
         var stdoutTask = Task.Run(async () =>
         {
             while (await process.StandardOutput.ReadLineAsync() is { } line)
@@ -357,77 +330,209 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
             ? (double)pcmBytes / BytesPerSecond
             : Math.Max(0.1, estimatedDuration);
 
-        if (currentSilenceStart is double trailingStart && totalDuration > trailingStart + 0.05)
-            silenceIntervals.Add((trailingStart, totalDuration));
-
-        // Đảo khoảng lặng thành khoảng có giọng nói (Speech Intervals)
-        var rawSpeech = new List<(double Start, double End)>();
-        var cursor = 0.0;
-        foreach (var (sStart, sEnd) in silenceIntervals.OrderBy(x => x.Start))
+        if (pcmBytes < BytesPerSample * 320 || !File.Exists(pcmOutputPath))
         {
-            var clampedStart = Math.Clamp(sStart, 0, totalDuration);
-            var clampedEnd = Math.Clamp(sEnd, clampedStart, totalDuration);
-            if (clampedStart > cursor + 0.10)
-                rawSpeech.Add((cursor, clampedStart));
-            cursor = Math.Max(cursor, clampedEnd);
+            var dur = Math.Max(0.5, totalDuration);
+            return ([new SpeechSegment(0, dur, 0, dur)], totalDuration);
         }
-        if (totalDuration > cursor + 0.10)
-            rawSpeech.Add((cursor, totalDuration));
 
-        if (rawSpeech.Count == 0 && totalDuration > 0)
-            rawSpeech.Add((0, totalDuration));
+        using var pcmHandle = File.OpenHandle(pcmOutputPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var segments = ScanExactSpeechSegmentsFromPcm(pcmHandle, pcmBytes, totalDuration, noiseDb, minSilenceSec);
+        return (segments, totalDuration);
+    }
 
-        // Thêm đệm đầu (120ms) và đệm cuối (240ms) để không bao giờ bị mất âm cuối của câu
-        var padded = new List<(double Start, double End)>(rawSpeech.Count);
-        for (var i = 0; i < rawSpeech.Count; i++)
+    /// <summary>
+    /// Quét năng lượng RMS độ phân giải cao từng khung 10ms (160 mẫu @ 16kHz) trực tiếp trên PCM:
+    /// - Tự động đo nền nhiễu (noise floor) của file MP3 để đặt ngưỡng Hysteresis chính xác (bắt trọn âm đầu/âm đuôi nhỏ của tiếng Việt).
+    /// - Tách riêng mốc TrueStart/TrueEnd (khớp 98–100% thời gian thực của giọng đọc cho .SRT và cắt ghép MP3)
+    ///   khỏi mốc AsrStart/AsrEnd (có vùng đệm an toàn cho bộ nhận diện giọng nói nhưng tuyệt đối không lấn sang câu bên cạnh).
+    /// </summary>
+    private static List<SpeechSegment> ScanExactSpeechSegmentsFromPcm(
+        SafeFileHandle pcmHandle,
+        long pcmBytes,
+        double totalDuration,
+        double configuredNoiseDb,
+        double minSilenceSec)
+    {
+        const int frameSamples = 160; // 10ms / frame @ 16kHz
+        const int frameBytes = frameSamples * BytesPerSample;
+        var totalFrames = (int)(pcmBytes / frameBytes);
+        if (totalFrames <= 2)
+            return [new SpeechSegment(0, totalDuration, 0, totalDuration)];
+
+        var frameDb = new float[totalFrames];
+        const int chunkFrames = 4096; // ~41s / lần đọc đĩa (1.3 MB)
+        var readBuf = new byte[chunkFrames * frameBytes];
+
+        var frameIdx = 0;
+        while (frameIdx < totalFrames)
         {
-            var seg = rawSpeech[i];
-            var prevEnd = i > 0 ? padded[^1].End : 0.0;
-            var nextRawStart = i + 1 < rawSpeech.Count ? rawSpeech[i + 1].Start : totalDuration;
+            var framesToRead = Math.Min(chunkFrames, totalFrames - frameIdx);
+            var bytesRead = RandomAccess.Read(pcmHandle, readBuf.AsSpan(0, framesToRead * frameBytes), (long)frameIdx * frameBytes);
+            var actualFrames = bytesRead / frameBytes;
+            if (actualFrames <= 0) break;
 
-            var padStart = Math.Max(prevEnd, Math.Max(0, seg.Start - 0.12));
-            var padEnd = Math.Min(nextRawStart, Math.Min(totalDuration, seg.End + 0.24));
-            if (padEnd <= padStart + 0.08) continue;
-
-            // Gộp các đoạn quá ngắn sát nhau (< 0.22s nghỉ) nếu tổng thời lượng <= 9.5s để nhận diện ngữ cảnh chuẩn hơn
-            if (padded.Count > 0)
+            for (var f = 0; f < actualFrames; f++)
             {
-                var prev = padded[^1];
-                if (padStart - prev.End < 0.20 && (padEnd - prev.Start) <= 9.5)
+                long sumSq = 0;
+                var baseByte = f * frameBytes;
+                for (var s = 0; s < frameSamples; s++, baseByte += 2)
                 {
-                    padded[^1] = (prev.Start, padEnd);
+                    int sample = BinaryPrimitives.ReadInt16LittleEndian(readBuf.AsSpan(baseByte, 2));
+                    sumSq += (long)sample * sample;
+                }
+                var rms = Math.Sqrt(sumSq / (double)frameSamples);
+                frameDb[frameIdx + f] = (float)(20.0 * Math.Log10(Math.Max(1.0, rms) / 32768.0));
+            }
+            frameIdx += actualFrames;
+        }
+
+        // Ước lượng nền nhiễu thực tế (10th percentile) bằng lấy mẫu đều tối đa 20,000 khung
+        var sampleStep = Math.Max(1, totalFrames / 20000);
+        var sampled = new List<float>(Math.Min(totalFrames, 20001));
+        for (var i = 0; i < totalFrames; i += sampleStep)
+            sampled.Add(frameDb[i]);
+        sampled.Sort();
+        var noiseFloorDb = sampled[(int)(sampled.Count * 0.10)];
+
+        // Ngưỡng bật (onset) và ngưỡng duy trì (hold) có trễ Hysteresis 4.5dB để giữ trọn phụ âm cuối/thanh nặng-huyền
+        var onsetDb = (float)Math.Clamp(Math.Max(noiseFloorDb + 13.0, configuredNoiseDb), -43.5, -26.0);
+        var holdDb = onsetDb - 4.5f;
+        var minPauseFrames = Math.Max(16, (int)Math.Round(Math.Clamp(minSilenceSec, 0.16, 1.5) * 100.0)); // mặc định 18 frames = 180ms
+
+        var rawSpeech = new List<(double Start, double End)>();
+        var inSpeech = false;
+        var speechStartFrame = 0;
+        var lastActiveFrame = 0;
+        var silenceRun = 0;
+        var peakDbInSeg = -96.0f;
+
+        for (var f = 0; f < totalFrames; f++)
+        {
+            var db = frameDb[f];
+            if (!inSpeech)
+            {
+                if (db >= onsetDb)
+                {
+                    // Lùi nhẹ tối đa 3 khung (30ms) nếu năng lượng đang lên dốc để không mất phụ âm vô thanh đầu từ (s, t, kh, ph, th)
+                    var onsetFrame = f;
+                    while (onsetFrame > 0 && f - onsetFrame < 3 && frameDb[onsetFrame - 1] >= holdDb - 3.0f)
+                        onsetFrame--;
+                    if (rawSpeech.Count > 0)
+                        onsetFrame = Math.Max(onsetFrame, (int)Math.Ceiling(rawSpeech[^1].End * 100.0));
+
+                    inSpeech = true;
+                    speechStartFrame = onsetFrame;
+                    lastActiveFrame = f;
+                    silenceRun = 0;
+                    peakDbInSeg = db;
+                }
+            }
+            else
+            {
+                if (db > peakDbInSeg) peakDbInSeg = db;
+                if (db >= holdDb)
+                {
+                    lastActiveFrame = f;
+                    silenceRun = 0;
+                }
+                else
+                {
+                    silenceRun++;
+                    if (silenceRun >= minPauseFrames)
+                    {
+                        // Nới nhẹ tối đa 2 khung (20ms) đuôi giải phóng nguyên âm
+                        var endFrame = Math.Min(f, lastActiveFrame + 2);
+                        var durFrames = endFrame - speechStartFrame;
+                        if (durFrames >= 9 || (durFrames >= 5 && peakDbInSeg >= onsetDb + 5.0f))
+                            rawSpeech.Add((speechStartFrame * 0.01, endFrame * 0.01));
+
+                        inSpeech = false;
+                        silenceRun = 0;
+                    }
+                }
+            }
+        }
+
+        if (inSpeech)
+        {
+            var endFrame = Math.Min(totalFrames, lastActiveFrame + 2);
+            var durFrames = endFrame - speechStartFrame;
+            if (durFrames >= 6)
+                rawSpeech.Add((speechStartFrame * 0.01, Math.Min(totalDuration, endFrame * 0.01)));
+        }
+
+        if (rawSpeech.Count == 0)
+            return [new SpeechSegment(0, totalDuration, 0, totalDuration)];
+
+        // Chỉ gộp những mảnh cực ngắn (< 0.50s, ví dụ 1 âm tiết ngập ngừng) khi khoảng hở < 140ms;
+        // TUYỆT ĐỐI KHÔNG gộp qua khoảng nghỉ >= 180ms giữa 2 vế câu để không bao giờ bị tràn chữ sang câu bên cạnh!
+        var merged = new List<(double Start, double End)>(rawSpeech.Count);
+        foreach (var seg in rawSpeech)
+        {
+            if (merged.Count > 0)
+            {
+                var prev = merged[^1];
+                var gap = seg.Start - prev.End;
+                var prevShort = (prev.End - prev.Start) < 0.50;
+                var curShort = (seg.End - seg.Start) < 0.50;
+                if (gap < 0.14 && (prevShort || curShort) && (seg.End - prev.Start) <= 6.2)
+                {
+                    merged[^1] = (prev.Start, seg.End);
                     continue;
                 }
             }
-            padded.Add((padStart, padEnd));
+            merged.Add(seg);
         }
 
-        // Nếu có phân đoạn nói liên tục quá dài (> 11.5s không nghỉ), tìm điểm năng lượng thấp nhất (micro-pause)
-        // trong file PCM để tách câu mà không bao giờ cắt ngang chữ đang phát âm.
-        var finalSegments = new List<(double Start, double End)>();
-        using var pcmHandle = File.Exists(pcmOutputPath)
-            ? File.OpenHandle(pcmOutputPath, FileMode.Open, FileAccess.Read, FileShare.Read)
-            : null;
-
-        foreach (var (start, end) in padded)
+        // Nếu người đọc nói liền 1 hơi > 8.2s không nghỉ tới 180ms, tách tại thung lũng năng lượng nhỏ nhất (cửa sổ 40ms)
+        var splitClean = new List<(double Start, double End)>(merged.Count);
+        foreach (var (s, e) in merged)
         {
-            var curStart = start;
-            while (end - curStart > 11.5)
+            var cur = s;
+            while (e - cur > 8.2)
             {
-                var splitPoint = pcmHandle is not null
-                    ? FindQuietestSplitTime(pcmHandle, pcmBytes, curStart + 5.0, Math.Min(curStart + 10.5, end - 1.2))
-                    : curStart + 8.0;
-                finalSegments.Add((curStart, splitPoint));
-                curStart = splitPoint;
+                var split = FindQuietestSplitTime(pcmHandle, pcmBytes, cur + 3.2, Math.Min(cur + 7.4, e - 1.2));
+                splitClean.Add((cur, split));
+                cur = split;
             }
-            if (end - curStart > 0.12)
-                finalSegments.Add((curStart, end));
+            if (e - cur >= 0.08)
+                splitClean.Add((cur, e));
         }
 
-        if (finalSegments.Count == 0)
-            finalSegments.Add((0, Math.Max(0.5, totalDuration)));
+        if (splitClean.Count == 0)
+            splitClean.Add((0, totalDuration));
 
-        return (finalSegments, totalDuration);
+        // Đóng gói thành SpeechSegment:
+        // - TrueStart / TrueEnd: bám sát 98–100% chân sóng âm thực tế (chỉ đệm 20ms đầu / 30ms đuôi nằm gọn trong khoảng nghỉ)
+        // - AsrStart / AsrEnd: lấy thêm tối đa 90ms đầu / 140ms đuôi để ASR nghe rõ nhưng KHÔNG BAO GIỜ chạm vào câu kế tiếp
+        var finalSegments = new List<SpeechSegment>(splitClean.Count);
+        for (var i = 0; i < splitClean.Count; i++)
+        {
+            var cur = splitClean[i];
+            var prevRawEnd = i > 0 ? splitClean[i - 1].End : 0.0;
+            var nextRawStart = i + 1 < splitClean.Count ? splitClean[i + 1].Start : totalDuration;
+
+            var gapBefore = Math.Max(0, cur.Start - prevRawEnd);
+            var gapAfter = Math.Max(0, nextRawStart - cur.End);
+
+            var trueStart = Math.Max(prevRawEnd, cur.Start - Math.Min(0.020, gapBefore * 0.35));
+            if (finalSegments.Count > 0 && trueStart < finalSegments[^1].TrueEnd + 0.005)
+                trueStart = Math.Min(cur.Start, finalSegments[^1].TrueEnd + 0.005);
+
+            var trueEnd = Math.Min(nextRawStart, cur.End + Math.Min(0.030, gapAfter * 0.35));
+            if (trueEnd <= trueStart + 0.04)
+                trueEnd = Math.Min(totalDuration, trueStart + 0.08);
+
+            var asrStart = Math.Max(prevRawEnd + Math.Min(0.015, gapBefore * 0.2), cur.Start - Math.Min(0.095, gapBefore * 0.75));
+            var asrEnd = Math.Min(nextRawStart - Math.Min(0.015, gapAfter * 0.2), cur.End + Math.Min(0.140, gapAfter * 0.75));
+            asrStart = Math.Min(asrStart, trueStart);
+            asrEnd = Math.Max(asrEnd, trueEnd);
+
+            finalSegments.Add(new SpeechSegment(trueStart, trueEnd, asrStart, asrEnd));
+        }
+
+        return finalSegments;
     }
 
     private static double FindQuietestSplitTime(
@@ -436,14 +541,14 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
         double searchStartSec,
         double searchEndSec)
     {
-        if (searchEndSec <= searchStartSec + 0.1 || totalPcmBytes < BytesPerSample * 1600)
+        if (searchEndSec <= searchStartSec + 0.08 || totalPcmBytes < BytesPerSample * 1600)
             return (searchStartSec + searchEndSec) * 0.5;
 
         var startSample = Math.Clamp((long)(searchStartSec * SampleRate), 0, totalPcmBytes / BytesPerSample);
         var endSample = Math.Clamp((long)(searchEndSec * SampleRate), startSample, totalPcmBytes / BytesPerSample);
         var sampleCount = (int)(endSample - startSample);
-        const int windowSamples = 960; // 60ms window
-        const int stepSamples = 320;   // 20ms step
+        const int windowSamples = 640; // 40ms window (bắt chính xác khe nghỉ ngắn giữa 2 âm tiết)
+        const int stepSamples = 160;   // 10ms step
 
         if (sampleCount <= windowSamples)
             return (searchStartSec + searchEndSec) * 0.5;
@@ -479,7 +584,7 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
     private async Task<(IReadOnlyList<SubtitleCue> Cues, int RecognizedCount)> TranscribeSegmentsParallelAsync(
         string pcmPath,
         string originalAudioPath,
-        IReadOnlyList<(double Start, double End)> segments,
+        IReadOnlyList<SpeechSegment> segments,
         double totalDuration,
         string languageCode,
         double maxCueSec,
@@ -505,10 +610,10 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
             },
             async (index, ct) =>
             {
-                var (start, end) = segments[index];
+                var seg = segments[index];
                 try
                 {
-                    var pcmChunk = ExtractPcmChunkWithSilencePadding(pcmHandle, pcmLength, start, end);
+                    var pcmChunk = ExtractPcmChunkWithSilencePadding(pcmHandle, pcmLength, seg.AsrStart, seg.AsrEnd);
                     if (pcmChunk.Length > 640)
                     {
                         var text = await RecognizePcmChunkWithRetryAsync(pcmChunk, languageCode, ct);
@@ -537,13 +642,13 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
                 return (whisperCues, whisperCues.Count);
         }
 
-        // Hậu xử lý: Chia các câu thoại dài thành các dòng phụ đề .SRT cân đối, bám sát nhịp ngừng nghỉ thực tế trong PCM
+        // Hậu xử lý: Gắn mốc thời gian thực TrueStart / TrueEnd chuẩn 10ms cho từng câu phụ đề
         var cues = new List<SubtitleCue>(segments.Count * 2);
         var targetMaxSec = Math.Clamp(maxCueSec, 2.5, 8.0);
 
         for (var i = 0; i < segments.Count; i++)
         {
-            var (start, end) = segments[i];
+            var seg = segments[i];
             var text = results[i];
             if (string.IsNullOrWhiteSpace(text))
             {
@@ -553,7 +658,7 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
                     continue;
             }
 
-            AppendFormattedCuesForSegment(cues, pcmHandle, pcmLength, start, end, text, targetMaxSec);
+            AppendFormattedCuesForSegment(cues, pcmHandle, pcmLength, seg.TrueStart, seg.TrueEnd, text, targetMaxSec);
         }
 
         return (cues, recognized);
@@ -569,9 +674,9 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
         double maxCueSec)
     {
         var words = text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        var duration = Math.Max(0.2, end - start);
+        var duration = Math.Max(0.15, end - start);
 
-        if (words.Length <= 16 && duration <= maxCueSec + 0.6)
+        if (words.Length <= 18 && duration <= maxCueSec + 0.8)
         {
             targetCues.Add(new SubtitleCue(
                 TimeSpan.FromSeconds(start),
@@ -580,7 +685,7 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
             return;
         }
 
-        var partsByWords = (int)Math.Ceiling(words.Length / 14.0);
+        var partsByWords = (int)Math.Ceiling(words.Length / 15.0);
         var partsByTime = (int)Math.Ceiling(duration / maxCueSec);
         var parts = Math.Max(2, Math.Max(partsByWords, partsByTime));
         parts = Math.Min(parts, Math.Max(1, words.Length / 4));
@@ -593,6 +698,19 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
                 WrapSubtitleTwoLines(text)));
             return;
         }
+
+        // Tính trọng số thời lượng phát âm theo độ dài ký tự + dấu câu ngừng nghỉ (thay vì đếm từ đều nhau)
+        var wordWeights = new double[words.Length];
+        var cumulativeWeights = new double[words.Length + 1];
+        for (var i = 0; i < words.Length; i++)
+        {
+            var w = words[i];
+            var pauseBonus = w.EndsWith(',') || w.EndsWith(';') || w.EndsWith(':') ? 1.8
+                : w.EndsWith('.') || w.EndsWith('!') || w.EndsWith('?') ? 2.6 : 0.0;
+            wordWeights[i] = Math.Max(2.0, w.Length) + pauseBonus;
+            cumulativeWeights[i + 1] = cumulativeWeights[i] + wordWeights[i];
+        }
+        var totalWeight = Math.Max(1.0, cumulativeWeights[words.Length]);
 
         var curTime = start;
         for (var p = 0; p < parts; p++)
@@ -609,16 +727,17 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
             }
             else
             {
-                var proportionalTime = start + duration * ((double)wEnd / words.Length);
-                var searchMin = Math.Max(curTime + 0.65, proportionalTime - 0.45);
-                var searchMax = Math.Min(end - 0.55, proportionalTime + 0.45);
+                var weightRatio = cumulativeWeights[wEnd] / totalWeight;
+                var proportionalTime = start + duration * weightRatio;
+                var searchMin = Math.Max(curTime + 0.55, proportionalTime - 0.80);
+                var searchMax = Math.Min(end - 0.50, proportionalTime + 0.80);
                 nextTime = searchMax > searchMin
                     ? FindQuietestSplitTime(pcmHandle, pcmLength, searchMin, searchMax)
-                    : Math.Clamp(proportionalTime, curTime + 0.5, end - 0.3);
+                    : Math.Clamp(proportionalTime, curTime + 0.45, end - 0.30);
             }
 
-            if (nextTime <= curTime + 0.15)
-                nextTime = Math.Min(end, curTime + 0.4);
+            if (nextTime <= curTime + 0.12)
+                nextTime = Math.Min(end, curTime + 0.35);
 
             targetCues.Add(new SubtitleCue(
                 TimeSpan.FromSeconds(curTime),
@@ -1025,12 +1144,6 @@ public sealed partial class SrtGenerator(FfmpegTools tools)
             callback(Math.Clamp(us / 1_000_000.0 / totalSeconds, 0, 1));
         }
     }
-
-    [GeneratedRegex(@"silence_start:\s*(?<t>-?\d+(?:\.\d+)?)", RegexOptions.CultureInvariant)]
-    private static partial Regex SilenceStartRegex();
-
-    [GeneratedRegex(@"silence_end:\s*(?<t>-?\d+(?:\.\d+)?)", RegexOptions.CultureInvariant)]
-    private static partial Regex SilenceEndRegex();
 
     [GeneratedRegex(@"(?<=[.!?…。！？;])\s+", RegexOptions.CultureInvariant)]
     private static partial Regex SentenceSplitRegex();

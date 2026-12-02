@@ -25,6 +25,33 @@ internal static class Program
                 .GetAwaiter().GetResult();
             return res.Cues.Count > 0 ? 0 : 1;
         }
+        if (args.Length >= 6 && string.Equals(args[0], "--edit-mp3-srt", StringComparison.OrdinalIgnoreCase))
+        {
+            var inAudio = Path.GetFullPath(args[1]);
+            var inSrt = Path.GetFullPath(args[2]);
+            var idExpr = args[3];
+            var outAudio = Path.GetFullPath(args[4]);
+            var outSrt = Path.GetFullPath(args[5]);
+
+            var cues = Core.SubtitleComposer.Parse(inSrt, sortByStartTime: false);
+            var (targetIds, _) = Core.Mp3SrtEditor.ParseIdSelectionExpression(idExpr);
+            var delIndices = new HashSet<int>();
+            for (var i = 0; i < cues.Count; i++)
+            {
+                var cid = cues[i].OriginalId > 0 ? cues[i].OriginalId : i + 1;
+                if (targetIds.Contains(cid))
+                    delIndices.Add(i);
+            }
+
+            var tools = Core.FfmpegLocator.Find();
+            var editor = new Core.Mp3SrtEditor(tools);
+            var res = editor.ExecuteCutAndMergeAsync(
+                    new Core.Mp3SrtEditOptions(inAudio, cues, delIndices, outAudio, outSrt),
+                    null,
+                    CancellationToken.None)
+                .GetAwaiter().GetResult();
+            return res.RemainingCues.Count > 0 ? 0 : 1;
+        }
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
         return 0;

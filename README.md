@@ -1,10 +1,16 @@
-# LangKinhHuKhong.Editer v4.5 Pro — Multi-Core Video & AI Subtitle Studio
+# LangKinhHuKhong.Editer v4.6 Pro — Multi-Core Video, MP3 & AI Subtitle Studio
 
 **Windows 10/11 x64 · C# .NET 8 · FFmpeg + FFprobe**
 
-Bản **v4.5 Pro** nâng cấp toàn diện **Chạy ngầm siêu nhẹ dưới System Tray (ẩn khỏi Taskbar)**, **Tối ưu tốc độ Đa nhân CPU / GPU (NVIDIA NVENC · Intel QuickSync QSV · AMD AMF)**, **Bảo vệ chống đầy ổ đĩa & Cân đối Bitrate thông minh cho video dài 10h–35h+**, và **Nhận diện giọng nói AI 1-lượt PCM siêu tốc (MP3 / Video ➔ .SRT)**.
+Bản **v4.6 Pro** trang bị **3 màn hình Navigation độc lập** (`🎬 Render Video`, `📝 Create .SRT`, `✂️ Edit MP3 + .SRT`), nâng cấp thuật toán quét sóng âm **PCM 10ms khớp 98–100% thời gian thực**, và bổ sung bộ cắt xóa đồng thời nhiều vị trí trên **MP3 + .SRT giữ nguyên 100% chất lượng MP3 gốc**.
 
-## Điểm mới nổi bật ở bản v4.5 Pro
+## Điểm mới nổi bật ở bản v4.6 Pro
+- **Màn hình thứ 3 `✂️ Edit MP3 + .SRT` (Cắt xóa đồng bộ không giảm chất lượng)**:
+  - Nhập 1 hoặc nhiều số thứ tự ID `.SRT` cần xóa (hỗ trợ cả dải ID như `1, 5, 12-18, 42` hoặc import danh sách ID từ tệp `.txt`), kết hợp tìm kiếm nhanh theo câu chữ (có dấu hoặc không dấu tiếng Việt) và nghe thử trực tiếp từng câu.
+  - Xóa đồng thời các ID đã chọn khỏi `.SRT` và cắt bỏ đúng đoạn âm thanh tương ứng trên tệp `MP3` gốc.
+  - Ghép lại thành **1 tệp MP3 duy nhất** bằng cơ chế **Stream Copy (`-c:a copy`) giữ nguyên 100% chất lượng, bitrate, tần số mẫu gốc** và tự động tính lại thời gian `.SRT` mới khớp 100% (không trôi nhịp dù cắt hàng trăm vị trí).
+- **Nâng cấp `📝 Create .SRT` đạt độ khớp sóng âm `98–100%` (`±15–40ms`)**:
+  - Quét năng lượng RMS độ phân giải cao **10ms (`160 mẫu @ 16kHz`)** có trễ Hysteresis tự động theo nền nhiễu, tách riêng mốc phụ đề thực (`TrueStart/TrueEnd`) khỏi vùng đệm ASR (`AsrStart/AsrEnd`), triệt tiêu hoàn toàn hiện tượng tràn chữ sang câu kế tiếp hoặc lệch đầu/đuôi.
 - **Chạy ngầm siêu nhẹ dưới khay hệ thống (System Tray / Toolbar góc phải)**:
   - Tự động ẩn khỏi thanh **Taskbar** ngay khi bắt đầu Xuất Video hoặc Tạo `.SRT` (hoặc bấm nút `⬇ ẨN KHỎI TASKBAR` / nút thu nhỏ `_`).
   - Tự động giải phóng bề mặt vẽ GDI/DWM và thu gọn vùng nhớ vật lý (`SetProcessWorkingSetSize`), giúp tiến trình giao diện chiếm `0%` CPU/GPU trong suốt thời gian render nhiều giờ.

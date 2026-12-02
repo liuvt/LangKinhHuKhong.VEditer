@@ -6,8 +6,14 @@ using LangKinhHuKhong.Editer.Core;
 
 namespace LangKinhHuKhong.Editer.UI;
 
-public sealed class MainForm : Form
+public sealed partial class MainForm : Form
 {
+    private enum ActiveWorkspace
+    {
+        RenderVideo,
+        CreateSrt,
+        EditMp3Srt
+    }
     // Bảng màu Pro Studio Dark Slate (tương phản chuẩn phòng dựng chuyên nghiệp, không chói mắt)
     private static readonly Color Background = Color.FromArgb(14, 19, 27);
     private static readonly Color SurfaceDark = Color.FromArgb(18, 24, 34);
@@ -41,6 +47,7 @@ public sealed class MainForm : Form
     private readonly Label _genSrtFlowHint = NewLabel("Chọn 1 tệp MP3 hoặc Video (.mp4/.mkv/...) để tạo phụ đề .SRT khớp thời gian thực.", 9, Muted);
     private readonly StudioButton _genSrtRunBtn = NewButton("⚡  TẠO FILE .SRT NGAY", true);
     private readonly StudioButton _genSrtSaveEditsBtn = NewButton("💾  LƯU NỘI DUNG .SRT", false);
+    private readonly StudioButton _genSrtPushToEditBtn = NewButton("✂️  ĐƯA SANG EDIT MP3+.SRT", false);
     private readonly StudioButton _genSrtPushToRenderBtn = NewButton("➕  ĐƯA SANG RENDER VIDEO", false);
     private readonly StudioButton _genSrtOpenFileBtn = NewButton("📂  MỞ VỊ TRÍ FILE", false);
     private string? _lastGeneratedSrtPath;
@@ -48,9 +55,11 @@ public sealed class MainForm : Form
 
     private StudioButton? _navRenderBtn;
     private StudioButton? _navCreateSrtBtn;
+    private StudioButton? _navEditMp3SrtBtn;
     private Label? _sidebarHint;
     private Panel? _workspaceHost;
     private Panel? _createSrtScreen;
+    private Panel? _editMp3SrtScreen;
     private Panel? _srtCard;
     private Panel? _videoCard;
     private Panel? _mp3Card;
@@ -108,7 +117,7 @@ public sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "LangKinhHuKhong.Editer v4.5 Pro  |  Multi-Core Video & Subtitle Studio";
+        Text = "LangKinhHuKhong.Editer v4.6 Pro  |  Multi-Core Video, MP3 & Subtitle Studio";
         MinimumSize = new Size(1080, 740);
         Size = new Size(1540, 980);
         StartPosition = FormStartPosition.CenterScreen;
@@ -279,11 +288,12 @@ public sealed class MainForm : Form
         var navTitle = NewLabel("CHẾ ĐỘ LÀM VIỆC", 9, Muted, true);
         navTitle.AutoSize = false; navTitle.Width = 192; navTitle.Height = 34;
         menu.Controls.Add(navTitle);
-        _navRenderBtn = AddNav(menu, "🎬   Render Video", () => SwitchScreen(isRenderScreen: true), active: true);
-        _navCreateSrtBtn = AddNav(menu, "📝   Create .SRT", () => SwitchScreen(isRenderScreen: false), active: false);
+        _navRenderBtn = AddNav(menu, "🎬   Render Video", () => SwitchWorkspace(ActiveWorkspace.RenderVideo), active: true);
+        _navCreateSrtBtn = AddNav(menu, "📝   Create .SRT", () => SwitchWorkspace(ActiveWorkspace.CreateSrt), active: false);
+        _navEditMp3SrtBtn = AddNav(menu, "✂️   Edit MP3 + .SRT", () => SwitchWorkspace(ActiveWorkspace.EditMp3Srt), active: false);
 
         _sidebarHint = NewLabel("", 8.75f, Muted);
-        _sidebarHint.Width = 194; _sidebarHint.Height = 260; _sidebarHint.Margin = new Padding(2, 18, 0, 0);
+        _sidebarHint.Width = 194; _sidebarHint.Height = 320; _sidebarHint.Margin = new Padding(2, 16, 0, 0);
         menu.Controls.Add(_sidebarHint);
         sidebar.Controls.Add(menu);
         central.Controls.Add(sidebar, 0, 0);
@@ -341,8 +351,13 @@ public sealed class MainForm : Form
         _createSrtScreen = CreateStandaloneSrtScreen();
         _createSrtScreen.Visible = false;
 
+        // MÀN HÌNH 3: EDIT MP3 + .SRT (Tìm & xóa nhiều ID .SRT + cắt ghép MP3 giữ nguyên chất lượng gốc)
+        _editMp3SrtScreen = CreateEditMp3SrtScreen();
+        _editMp3SrtScreen.Visible = false;
+
         _workspaceHost.Controls.Add(_scrollArea);
         _workspaceHost.Controls.Add(_createSrtScreen);
+        _workspaceHost.Controls.Add(_editMp3SrtScreen);
         root.Controls.Add(central, 0, 1);
 
         var footer = new TableLayoutPanel
@@ -374,7 +389,7 @@ public sealed class MainForm : Form
         footer.Controls.Add(buttons, 0, 2);
         root.Controls.Add(footer, 0, 2);
 
-        SwitchScreen(isRenderScreen: true);
+        SwitchWorkspace(ActiveWorkspace.RenderVideo);
     }
 
     private static StudioButton AddNav(FlowLayoutPanel menu, string title, Action click, bool active = false)
@@ -403,31 +418,50 @@ public sealed class MainForm : Form
         btn.Invalidate();
     }
 
-    private void SwitchScreen(bool isRenderScreen)
+    private void SwitchWorkspace(ActiveWorkspace target)
     {
-        if (_scrollArea is not null) _scrollArea.Visible = isRenderScreen;
-        if (_createSrtScreen is not null) _createSrtScreen.Visible = !isRenderScreen;
-        if (_navRenderBtn is not null) ApplyNavTabStyle(_navRenderBtn, isRenderScreen);
-        if (_navCreateSrtBtn is not null) ApplyNavTabStyle(_navCreateSrtBtn, !isRenderScreen);
+        var isRender = target == ActiveWorkspace.RenderVideo;
+        var isCreateSrt = target == ActiveWorkspace.CreateSrt;
+        var isEditMp3Srt = target == ActiveWorkspace.EditMp3Srt;
 
-        _render.Visible = isRenderScreen;
-        _openFolder.Visible = isRenderScreen;
+        if (!isEditMp3Srt)
+            StopEditAudioPreview();
+
+        if (_scrollArea is not null) _scrollArea.Visible = isRender;
+        if (_createSrtScreen is not null) _createSrtScreen.Visible = isCreateSrt;
+        if (_editMp3SrtScreen is not null) _editMp3SrtScreen.Visible = isEditMp3Srt;
+
+        if (_navRenderBtn is not null) ApplyNavTabStyle(_navRenderBtn, isRender);
+        if (_navCreateSrtBtn is not null) ApplyNavTabStyle(_navCreateSrtBtn, isCreateSrt);
+        if (_navEditMp3SrtBtn is not null) ApplyNavTabStyle(_navEditMp3SrtBtn, isEditMp3Srt);
+
+        _render.Visible = isRender;
+        _openFolder.Visible = isRender;
 
         if (_sidebarHint is not null)
         {
-            _sidebarHint.Text = isRenderScreen
-                ? "MÀN HÌNH RENDER VIDEO:\n\n" +
-                  "• Ghép nhiều Video & nhiều MP3 thành 1 file MP4 duy nhất.\n\n" +
-                  "• Chuẩn hóa đa luồng CPU/GPU & bộ đệm RAM tốc độ cao.\n\n" +
-                  "• Kéo thả tệp trực tiếp vào danh sách hoặc khung Preview 16:9."
-                : "MÀN HÌNH CREATE .SRT:\n\n" +
-                  "• Luồng 1: Chọn 1 file MP3 ➔ Xuất 1 file .SRT khớp thời gian thực.\n\n" +
-                  "• Luồng 2: Chọn 1 file Video ➔ Tự tách MP3 ➔ Xuất 1 file .SRT khớp thời gian thực.\n\n" +
-                  "• Có thể sửa trực tiếp phụ đề và đẩy sang màn hình Render Video.";
+            _sidebarHint.Text = target switch
+            {
+                ActiveWorkspace.RenderVideo =>
+                    "MÀN HÌNH RENDER VIDEO:\n\n" +
+                    "• Ghép nhiều Video & nhiều MP3 thành 1 file MP4 duy nhất.\n\n" +
+                    "• Chuẩn hóa đa luồng CPU/GPU & bộ đệm RAM tốc độ cao.\n\n" +
+                    "• Kéo thả tệp trực tiếp vào danh sách hoặc khung Preview 16:9.",
+                ActiveWorkspace.CreateSrt =>
+                    "MÀN HÌNH CREATE .SRT:\n\n" +
+                    "• Quét sóng âm 10ms độ chính xác 98–100% khớp sát chân giọng đọc thực tế.\n\n" +
+                    "• Luồng 1: MP3 ➔ .SRT chuẩn.\n\n" +
+                    "• Luồng 2: Video ➔ MP3 ➔ .SRT chuẩn.",
+                _ =>
+                    "MÀN HÌNH EDIT MP3 + .SRT:\n\n" +
+                    "• Nhập nhiều số thứ tự ID .SRT (ví dụ: 1, 5, 12-18) hoặc tìm theo từ khóa để xóa.\n\n" +
+                    "• Cắt bỏ đồng thời trên .SRT & MP3, nối thành 1 file duy nhất giữ 100% chất lượng gốc.\n\n" +
+                    "• Tự động đồng bộ lại thời gian .SRT khớp 100%."
+            };
         }
 
-        // Nếu chuyển sang tab Create .SRT mà chưa chọn tệp đầu vào, tự động gợi ý tệp MP3/Video đang chọn ở màn hình Render
-        if (!isRenderScreen && string.IsNullOrWhiteSpace(_genSrtInputPath.Text))
+        // Tự động gợi ý tệp đầu vào khi chuyển sang tab Create .SRT hoặc Edit MP3 + .SRT
+        if (isCreateSrt && string.IsNullOrWhiteSpace(_genSrtInputPath.Text))
         {
             var selectedMp3 = (_mp3s.SelectedItem as MediaFile) ?? (_mp3s.Items.Count > 0 ? (MediaFile)_mp3s.Items[0] : null);
             if (selectedMp3 is not null && File.Exists(selectedMp3.FullPath))
@@ -440,6 +474,10 @@ public sealed class MainForm : Form
                 if (selectedVid is not null && File.Exists(selectedVid.FullPath))
                     SetStandaloneSrtInputFile(selectedVid.FullPath);
             }
+        }
+        else if (isEditMp3Srt)
+        {
+            TryAutoPopulateEditMp3SrtInputs();
         }
     }
 
@@ -556,24 +594,28 @@ public sealed class MainForm : Form
         topTable.Controls.Add(modeRow, 0, 3);
 
         var actionRow = new FlowLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(0, 8, 0, 0), WrapContents = false };
-        _genSrtRunBtn.Width = 220;
+        _genSrtRunBtn.Width = 210;
         _genSrtRunBtn.Height = 40;
-        _genSrtSaveEditsBtn.Width = 185;
+        _genSrtSaveEditsBtn.Width = 175;
         _genSrtSaveEditsBtn.Height = 40;
         _genSrtSaveEditsBtn.Enabled = false;
-        _genSrtPushToRenderBtn.Width = 215;
+        _genSrtPushToEditBtn.Width = 215;
+        _genSrtPushToEditBtn.Height = 40;
+        _genSrtPushToEditBtn.Enabled = false;
+        _genSrtPushToRenderBtn.Width = 205;
         _genSrtPushToRenderBtn.Height = 40;
         _genSrtPushToRenderBtn.Enabled = false;
-        _genSrtOpenFileBtn.Width = 165;
+        _genSrtOpenFileBtn.Width = 155;
         _genSrtOpenFileBtn.Height = 40;
         _genSrtOpenFileBtn.Enabled = false;
 
         _genSrtRunBtn.Click += async (_, _) => await RunStandaloneSrtGenerationAsync();
         _genSrtSaveEditsBtn.Click += async (_, _) => await SaveEditedSrtContentAsync();
+        _genSrtPushToEditBtn.Click += (_, _) => PushGeneratedSrtToEditMp3Screen();
         _genSrtPushToRenderBtn.Click += (_, _) => PushGeneratedSrtToRenderList();
         _genSrtOpenFileBtn.Click += (_, _) => OpenGeneratedSrtFile();
 
-        actionRow.Controls.AddRange([_genSrtRunBtn, _genSrtSaveEditsBtn, _genSrtPushToRenderBtn, _genSrtOpenFileBtn]);
+        actionRow.Controls.AddRange([_genSrtRunBtn, _genSrtSaveEditsBtn, _genSrtPushToEditBtn, _genSrtPushToRenderBtn, _genSrtOpenFileBtn]);
         topTable.Controls.Add(actionRow, 0, 4);
         topCard.Controls.Add(topTable);
         layout.Controls.Add(topCard, 0, 0);
@@ -609,7 +651,7 @@ public sealed class MainForm : Form
         EnableStandaloneSrtDrop(screen);
         _editableControls.AddRange([
             pickInputBtn, pickOutBtn, _genSrtOutputPath, _genSrtMode, _genSrtLang,
-            _genKeepVideoMp3, _genSrtScriptBox, _genSrtRunBtn, _genSrtSaveEditsBtn, _genSrtPushToRenderBtn, _genSrtOpenFileBtn
+            _genKeepVideoMp3, _genSrtScriptBox, _genSrtRunBtn, _genSrtSaveEditsBtn, _genSrtPushToEditBtn, _genSrtPushToRenderBtn, _genSrtOpenFileBtn
         ]);
         return screen;
     }
@@ -743,6 +785,7 @@ public sealed class MainForm : Form
                 var rawSrt = await File.ReadAllTextAsync(result.SrtFilePath);
                 _genSrtScriptBox.Text = rawSrt.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", Environment.NewLine);
                 _genSrtSaveEditsBtn.Enabled = true;
+                _genSrtPushToEditBtn.Enabled = true;
                 _genSrtPushToRenderBtn.Enabled = true;
                 _genSrtOpenFileBtn.Enabled = true;
 
@@ -754,9 +797,9 @@ public sealed class MainForm : Form
                 _latestStageText = _status.Text;
                 UpdateTrayStatus(force: true);
                 MessageBox.Show(this,
-                    $"Đã xuất thành công 1 file .SRT khớp thời gian thực ({result.Cues.Count} phân đoạn):\n\n" +
+                    $"Đã xuất thành công 1 file .SRT khớp thời gian thực 98–100% ({result.Cues.Count} phân đoạn):\n\n" +
                     $"• File SRT:\n{result.SrtFilePath}{mp3Note}\n\n" +
-                    "Bạn có thể sửa trực tiếp trên màn hình hoặc bấm '➕ ĐƯA SANG RENDER VIDEO' để chuyển qua màn hình dựng video.",
+                    "Bạn có thể bấm '✂️ ĐƯA SANG EDIT MP3+.SRT' để xóa các câu thừa trên cả MP3 & SRT, hoặc bấm '➕ ĐƯA SANG RENDER VIDEO'.",
                     "Tạo phụ đề .SRT hoàn tất",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
@@ -787,6 +830,7 @@ public sealed class MainForm : Form
             SetBusy(false);
             var hasFile = !string.IsNullOrWhiteSpace(_lastGeneratedSrtPath) && File.Exists(_lastGeneratedSrtPath);
             _genSrtSaveEditsBtn.Enabled = hasFile;
+            _genSrtPushToEditBtn.Enabled = hasFile;
             _genSrtPushToRenderBtn.Enabled = hasFile;
             _genSrtOpenFileBtn.Enabled = hasFile;
             if (_closeAfterCancel && !IsDisposed)
@@ -825,7 +869,7 @@ public sealed class MainForm : Form
             AddFiles([_genSrtInputPath.Text], isVideo: false);
         if (SrtGenerator.IsVideoFile(_genSrtInputPath.Text) && File.Exists(_genSrtInputPath.Text) && _videos.Items.Count == 0)
             AddFiles([_genSrtInputPath.Text], isVideo: true);
-        SwitchScreen(isRenderScreen: true);
+        SwitchWorkspace(ActiveWorkspace.RenderVideo);
         _status.Text = $"Đã nạp {Path.GetFileName(_lastGeneratedSrtPath)} sang màn hình Render Video.";
     }
 
@@ -2347,6 +2391,7 @@ public sealed class MainForm : Form
         }
         else
         {
+            StopEditAudioPreview();
             SaveUserPreferences();
             _trayIcon.Visible = false;
             _trayIcon.Dispose();

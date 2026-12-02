@@ -20,13 +20,13 @@ public sealed record SubtitleOptions(
     string FontName,
     int FontSize);
 
-public sealed record SubtitleCue(TimeSpan Start, TimeSpan End, string Text);
+public sealed record SubtitleCue(TimeSpan Start, TimeSpan End, string Text, int OriginalId = 0);
 
 public static partial class SubtitleComposer
 {
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
 
-    public static IReadOnlyList<SubtitleCue> Parse(string file)
+    public static IReadOnlyList<SubtitleCue> Parse(string file, bool sortByStartTime = true)
     {
         if (!File.Exists(file)) throw new FileNotFoundException("Không tìm thấy phụ đề: " + file, file);
         // UTF-8 (including BOM) and UTF-16 BOM are both decoded correctly by StreamReader.
@@ -51,12 +51,17 @@ public static partial class SubtitleComposer
             if (!match.Success) continue;
             if (!TryParseClock(match.Groups["start"].Value, out var start) ||
                 !TryParseClock(match.Groups["end"].Value, out var end) || end <= start) continue;
+
+            var parsedId = cues.Count + 1;
+            if (timing > 0 && int.TryParse(lines[timing - 1].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var rawId) && rawId > 0)
+                parsedId = rawId;
+
             var body = string.Join("\n", lines.Skip(timing + 1)).Trim();
-            if (body.Length > 0) cues.Add(new SubtitleCue(start, end, body));
+            if (body.Length > 0) cues.Add(new SubtitleCue(start, end, body, parsedId));
         }
         if (cues.Count == 0)
             throw new InvalidDataException($"SRT không có dòng phụ đề hợp lệ: {Path.GetFileName(file)}.");
-        return cues.OrderBy(x => x.Start).ToArray();
+        return sortByStartTime ? cues.OrderBy(x => x.Start).ToArray() : cues.ToArray();
     }
 
     [GeneratedRegex(@"^\s*(?<start>\d{1,5}:\d{2}:\d{2}[,.]\d{1,3})\s*-->\s*(?<end>\d{1,5}:\d{2}:\d{2}[,.]\d{1,3})(?:\s+.*)?$", RegexOptions.CultureInvariant)]
@@ -135,6 +140,8 @@ public static partial class SubtitleComposer
         }
         await File.WriteAllTextAsync(destination, result.ToString(), Utf8NoBom, token);
     }
+
+    public static string FormatSrtClock(TimeSpan t) => FormatTime(t);
 
     private static string FormatTime(TimeSpan t) =>
         $"{(long)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00},{t.Milliseconds:000}";
