@@ -12,7 +12,8 @@ public sealed partial class MainForm : Form
     {
         RenderVideo,
         CreateSrt,
-        EditMp3Srt
+        EditMp3Srt,
+        DownloadMp3
     }
     // Bảng màu Pro Studio Dark Slate (tương phản chuẩn phòng dựng chuyên nghiệp, không chói mắt)
     private static readonly Color Background = Color.FromArgb(14, 19, 27);
@@ -56,10 +57,12 @@ public sealed partial class MainForm : Form
     private StudioButton? _navRenderBtn;
     private StudioButton? _navCreateSrtBtn;
     private StudioButton? _navEditMp3SrtBtn;
+    private StudioButton? _navDownloadMp3Btn;
     private Label? _sidebarHint;
     private Panel? _workspaceHost;
     private Panel? _createSrtScreen;
     private Panel? _editMp3SrtScreen;
+    private Panel? _downloadMp3Screen;
     private Panel? _srtCard;
     private Panel? _videoCard;
     private Panel? _mp3Card;
@@ -117,7 +120,7 @@ public sealed partial class MainForm : Form
 
     public MainForm()
     {
-        Text = "LangKinhHuKhong.Editer v4.6 Pro  |  Multi-Core Video, MP3 & Subtitle Studio";
+        Text = "LangKinhHuKhong.Editer v4.7 Pro  |  Multi-Core Video, MP3, Downloader & Subtitle Studio";
         MinimumSize = new Size(1080, 740);
         Size = new Size(1540, 980);
         StartPosition = FormStartPosition.CenterScreen;
@@ -139,6 +142,7 @@ public sealed partial class MainForm : Form
         BuildInterface();
         WireEvents();
         LoadUserPreferences();
+        InitializeDownloadScreenDefaults();
         UpdateDiskFreeBadge();
         CheckFfmpeg();
     }
@@ -291,6 +295,7 @@ public sealed partial class MainForm : Form
         _navRenderBtn = AddNav(menu, "🎬   Render Video", () => SwitchWorkspace(ActiveWorkspace.RenderVideo), active: true);
         _navCreateSrtBtn = AddNav(menu, "📝   Create .SRT", () => SwitchWorkspace(ActiveWorkspace.CreateSrt), active: false);
         _navEditMp3SrtBtn = AddNav(menu, "✂️   Edit MP3 + .SRT", () => SwitchWorkspace(ActiveWorkspace.EditMp3Srt), active: false);
+        _navDownloadMp3Btn = AddNav(menu, "⬇️   Download MP3", () => SwitchWorkspace(ActiveWorkspace.DownloadMp3), active: false);
 
         _sidebarHint = NewLabel("", 8.75f, Muted);
         _sidebarHint.Width = 194; _sidebarHint.Height = 320; _sidebarHint.Margin = new Padding(2, 16, 0, 0);
@@ -355,9 +360,14 @@ public sealed partial class MainForm : Form
         _editMp3SrtScreen = CreateEditMp3SrtScreen();
         _editMp3SrtScreen.Visible = false;
 
+        // MÀN HÌNH 4: DOWNLOAD MP3 / MP4 (yt-dlp đa nguồn, tối đa 2 luồng hoặc tuần tự)
+        _downloadMp3Screen = CreateDownloadMp3Screen();
+        _downloadMp3Screen.Visible = false;
+
         _workspaceHost.Controls.Add(_scrollArea);
         _workspaceHost.Controls.Add(_createSrtScreen);
         _workspaceHost.Controls.Add(_editMp3SrtScreen);
+        _workspaceHost.Controls.Add(_downloadMp3Screen);
         root.Controls.Add(central, 0, 1);
 
         var footer = new TableLayoutPanel
@@ -423,6 +433,7 @@ public sealed partial class MainForm : Form
         var isRender = target == ActiveWorkspace.RenderVideo;
         var isCreateSrt = target == ActiveWorkspace.CreateSrt;
         var isEditMp3Srt = target == ActiveWorkspace.EditMp3Srt;
+        var isDownloadMp3 = target == ActiveWorkspace.DownloadMp3;
 
         if (!isEditMp3Srt)
             StopEditAudioPreview();
@@ -430,10 +441,12 @@ public sealed partial class MainForm : Form
         if (_scrollArea is not null) _scrollArea.Visible = isRender;
         if (_createSrtScreen is not null) _createSrtScreen.Visible = isCreateSrt;
         if (_editMp3SrtScreen is not null) _editMp3SrtScreen.Visible = isEditMp3Srt;
+        if (_downloadMp3Screen is not null) _downloadMp3Screen.Visible = isDownloadMp3;
 
         if (_navRenderBtn is not null) ApplyNavTabStyle(_navRenderBtn, isRender);
         if (_navCreateSrtBtn is not null) ApplyNavTabStyle(_navCreateSrtBtn, isCreateSrt);
         if (_navEditMp3SrtBtn is not null) ApplyNavTabStyle(_navEditMp3SrtBtn, isEditMp3Srt);
+        if (_navDownloadMp3Btn is not null) ApplyNavTabStyle(_navDownloadMp3Btn, isDownloadMp3);
 
         _render.Visible = isRender;
         _openFolder.Visible = isRender;
@@ -452,11 +465,16 @@ public sealed partial class MainForm : Form
                     "• Quét sóng âm 10ms độ chính xác 98–100% khớp sát chân giọng đọc thực tế.\n\n" +
                     "• Luồng 1: MP3 ➔ .SRT chuẩn.\n\n" +
                     "• Luồng 2: Video ➔ MP3 ➔ .SRT chuẩn.",
-                _ =>
+                ActiveWorkspace.EditMp3Srt =>
                     "MÀN HÌNH EDIT MP3 + .SRT:\n\n" +
                     "• Nhập nhiều số thứ tự ID .SRT (ví dụ: 1, 5, 12-18) hoặc tìm theo từ khóa để xóa.\n\n" +
                     "• Cắt bỏ đồng thời trên .SRT & MP3, nối thành 1 file duy nhất giữ 100% chất lượng gốc.\n\n" +
-                    "• Tự động đồng bộ lại thời gian .SRT khớp 100%."
+                    "• Tự động đồng bộ lại thời gian .SRT khớp 100%.",
+                _ =>
+                    "MÀN HÌNH DOWNLOAD MP3 / MP4:\n\n" +
+                    "• Dán 1 hoặc nhiều link từ bất kỳ nguồn nào (YouTube, TikTok, Douyin, Bilibili, Facebook, SoundCloud...).\n\n" +
+                    "• Tự động tải MP3 chuẩn tối đa (320kbps) hoặc Video MP4 chất lượng tối đa (4K/2K/1080p).\n\n" +
+                    "• Hỗ trợ chạy Tối đa 2 luồng song song hoặc Tuần tự 1 luồng."
             };
         }
 
@@ -1695,9 +1713,19 @@ public sealed partial class MainForm : Form
         try
         {
             var found = FfmpegLocator.Find();
-            _ffmpegStatus.Text = "● FFmpeg & FFprobe sẵn sàng";
-            _ffmpegStatus.ForeColor = AccentSuccess;
-            _tooltip.SetToolTip(_ffmpegStatus, found.Ffmpeg);
+            var ytDlp = FfmpegLocator.TryFindYtDlp();
+            if (ytDlp is not null)
+            {
+                _ffmpegStatus.Text = "● FFmpeg & yt-dlp sẵn sàng";
+                _ffmpegStatus.ForeColor = AccentSuccess;
+                _tooltip.SetToolTip(_ffmpegStatus, $"FFmpeg: {found.Ffmpeg}\nyt-dlp: {ytDlp}");
+            }
+            else
+            {
+                _ffmpegStatus.Text = "● FFmpeg sẵn sàng (thiếu yt-dlp trong Runtime)";
+                _ffmpegStatus.ForeColor = AccentWarning;
+                _tooltip.SetToolTip(_ffmpegStatus, found.Ffmpeg);
+            }
         }
         catch (FileNotFoundException)
         {

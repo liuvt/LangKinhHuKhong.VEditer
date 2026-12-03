@@ -9,9 +9,9 @@
     <AssemblyName>LangKinhHuKhong.Editer</AssemblyName>
     <RootNamespace>LangKinhHuKhong.Editer</RootNamespace>
     <ApplicationTitle>LangKinhHuKhong.Editer</ApplicationTitle>
-    <Version>4.6.0</Version>
-    <FileVersion>4.6.0.0</FileVersion>
-    <AssemblyVersion>4.6.0.0</AssemblyVersion>
+    <Version>4.7.0</Version>
+    <FileVersion>4.7.0.0</FileVersion>
+    <AssemblyVersion>4.7.0.0</AssemblyVersion>
     <ApplicationIcon>Assets\software-icon.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

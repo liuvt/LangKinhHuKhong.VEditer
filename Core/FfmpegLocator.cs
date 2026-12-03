@@ -44,4 +44,55 @@ public static class FfmpegLocator
             "Không tìm thấy FFmpeg và FFprobe. Hãy đặt ffmpeg.exe và ffprobe.exe " +
             "vào thư mục Runtime (hoặc cạnh file .exe của ứng dụng), hoặc thêm vào PATH của Windows.");
     }
+
+    public static string? TryFindYtDlp()
+    {
+        var baseDir = AppContext.BaseDirectory;
+        var candidates = new List<string>
+        {
+            Path.Combine(baseDir, "Runtime", "yt-dlp.exe"),
+            Path.Combine(baseDir, "Runtime", "bin", "yt-dlp.exe"),
+            Path.Combine(baseDir, "yt-dlp.exe"),
+            Path.Combine(baseDir, "tools", "yt-dlp.exe"),
+            Path.Combine(baseDir, "tools", "bin", "yt-dlp.exe")
+        };
+
+        // Hỗ trợ cả khi chạy trực tiếp từ bin\Release\net8.0-windows trong môi trường dev
+        try
+        {
+            var dir = new DirectoryInfo(baseDir);
+            for (var depth = 0; depth < 4 && dir?.Parent is not null; depth++)
+            {
+                dir = dir.Parent;
+                candidates.Add(Path.Combine(dir.FullName, "Runtime", "yt-dlp.exe"));
+            }
+        }
+        catch { }
+
+        foreach (var candidate in candidates)
+        {
+            if (File.Exists(candidate))
+                return Path.GetFullPath(candidate);
+        }
+
+        var pathEnv = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        foreach (var part in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        {
+            var directory = part.Trim().Trim('"');
+            if (directory.Length == 0) continue;
+            try
+            {
+                var exe = Path.Combine(directory, "yt-dlp.exe");
+                if (File.Exists(exe))
+                    return Path.GetFullPath(exe);
+            }
+            catch { }
+        }
+
+        return null;
+    }
+
+    public static string FindYtDlp() =>
+        TryFindYtDlp() ?? throw new FileNotFoundException(
+            "Không tìm thấy yt-dlp.exe. Hãy đặt tệp yt-dlp.exe vào thư mục Runtime cạnh ứng dụng.");
 }

@@ -1,10 +1,14 @@
-# LangKinhHuKhong.Editer v4.6 Pro — Multi-Core Video, MP3 & AI Subtitle Studio
+# LangKinhHuKhong.Editer v4.7 Pro — Multi-Core Video, MP3, Downloader & AI Subtitle Studio
 
-**Windows 10/11 x64 · C# .NET 8 · FFmpeg + FFprobe**
+**Windows 10/11 x64 · C# .NET 8 · FFmpeg + FFprobe + yt-dlp**
 
-Bản **v4.6 Pro** trang bị **3 màn hình Navigation độc lập** (`🎬 Render Video`, `📝 Create .SRT`, `✂️ Edit MP3 + .SRT`), nâng cấp thuật toán quét sóng âm **PCM 10ms khớp 98–100% thời gian thực**, và bổ sung bộ cắt xóa đồng thời nhiều vị trí trên **MP3 + .SRT giữ nguyên 100% chất lượng MP3 gốc**.
+Bản **v4.7 Pro** trang bị **4 màn hình Navigation độc lập** (`🎬 Render Video`, `📝 Create .SRT`, `✂️ Edit MP3 + .SRT`, `⬇️ Download MP3`), tích hợp **`yt-dlp.exe`** tải đa nguồn tự động bản **MP3 chuẩn tối đa (`320kbps`)** hoặc **Video MP4 chất lượng tối đa (`4K/2K/1080p`)** theo chế độ **tối đa 2 luồng song song hoặc tuần tự 1 luồng**.
 
-## Điểm mới nổi bật ở bản v4.6 Pro
+## Điểm mới nổi bật ở bản v4.7 Pro
+- **Màn hình thứ 4 `⬇️ Download MP3` (Tải đa nguồn bằng `Runtime\yt-dlp.exe`)**:
+  - Hỗ trợ dán 1 hoặc nhiều link cùng lúc (hoặc import file `.txt`) từ bất kỳ nguồn nào trên Internet (YouTube, TikTok, Douyin, Bilibili, SoundCloud, Facebook, Instagram, X/Twitter, Vimeo, ZingMP3, link trực tiếp...).
+  - Cho phép chọn rõ ràng hoặc tự động nhận diện định dạng **🎵 MP3 Chuẩn Tối Đa (`320kbps / VBR0`)**, **🎬 Video MP4 Chất Lượng Tối Đa (`4K / 2K / 1080p`)**, hoặc tải đồng thời cả hai; có thể nhấp trực tiếp vào cột `Loại tải` trên hàng đợi để đổi nhanh `MP3 ⇄ MP4`.
+  - Điều phối hàng đợi linh hoạt: **Đa luồng tối đa (`2 luồng song song`)** hoặc **Tuần tự từng link (`1 luồng lần lượt`)**, hiển thị tiến độ `%`, tốc độ tải, ETA và trạng thái chi tiết cho từng link, kèm nút chuyển 1 chạm sang `Create .SRT`, `Edit MP3+.SRT` hoặc `Render Video`.
 - **Màn hình thứ 3 `✂️ Edit MP3 + .SRT` (Cắt xóa đồng bộ không giảm chất lượng)**:
   - Nhập 1 hoặc nhiều số thứ tự ID `.SRT` cần xóa (hỗ trợ cả dải ID như `1, 5, 12-18, 42` hoặc import danh sách ID từ tệp `.txt`), kết hợp tìm kiếm nhanh theo câu chữ (có dấu hoặc không dấu tiếng Việt) và nghe thử trực tiếp từng câu.
   - Xóa đồng thời các ID đã chọn khỏi `.SRT` và cắt bỏ đúng đoạn âm thanh tương ứng trên tệp `MP3` gốc.

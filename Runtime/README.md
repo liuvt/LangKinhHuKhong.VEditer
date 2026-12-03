@@ -3,6 +3,7 @@
 Đặt các thư viện và công cụ thực thi đi kèm ứng dụng vào thư mục **`Runtime`** này:
 
 - `ffmpeg.exe` và `ffprobe.exe` (có thể đặt trực tiếp tại `Runtime\` hoặc `Runtime\bin\`)
+- `yt-dlp.exe` (phục vụ màn hình `⬇️ Download MP3` tải MP3 chuẩn tối đa & Video MP4 chất lượng tối đa từ mọi nguồn link)
 - Các thư viện `.dll` (Managed .NET DLL hoặc Native C/C++ DLL) hỗ trợ giải mã, xử lý âm thanh, hình ảnh hoặc AI.
 
 Khi khởi động, **LangKinhHuKhong.Editer** sẽ tự động:

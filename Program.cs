@@ -52,6 +52,28 @@ internal static class Program
                 .GetAwaiter().GetResult();
             return res.RemainingCues.Count > 0 ? 0 : 1;
         }
+        if (args.Length >= 5 && string.Equals(args[0], "--download", StringComparison.OrdinalIgnoreCase))
+        {
+            var kind = args[1].Equals("mp4", StringComparison.OrdinalIgnoreCase)
+                ? Core.DownloadMediaKind.Mp4MaxQuality
+                : Core.DownloadMediaKind.Mp3MaxQuality;
+            var concurrency = args[2] == "1"
+                ? Core.DownloadConcurrencyMode.SequentialSingleThread
+                : Core.DownloadConcurrencyMode.ParallelTwoThreads;
+            var outDir = Path.GetFullPath(args[3]);
+            var urls = args.Skip(4).SelectMany(Core.MediaDownloader.ExtractUrlsFromText).ToList();
+            var tools = Core.FfmpegLocator.Find();
+            var ytDlp = Core.FfmpegLocator.FindYtDlp();
+            var downloader = new Core.MediaDownloader(tools, ytDlp);
+            var okCount = 0;
+            var reqs = urls.Select((u, idx) => new Core.DownloadRequestItem(idx, u, kind)).ToList();
+            downloader.RunBatchAsync(reqs, outDir, concurrency, allowPlaylist: false, u =>
+            {
+                if (u.State == Core.DownloadItemState.Completed)
+                    Interlocked.Increment(ref okCount);
+            }, CancellationToken.None).GetAwaiter().GetResult();
+            return okCount == reqs.Count && reqs.Count > 0 ? 0 : 1;
+        }
         ApplicationConfiguration.Initialize();
         Application.Run(new MainForm());
         return 0;
